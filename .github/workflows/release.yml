@@ -48,20 +48,17 @@ jobs:
           distribution: temurin
           java-version: 17
 
-      - name: Set up Android SDK
-        if: steps.check.outputs.exists == 'false'
-        uses: android-actions/setup-android@v3
-
       - name: Install Android SDK packages
         if: steps.check.outputs.exists == 'false'
         run: |
           yes | sdkmanager --licenses >/dev/null || true
-          sdkmanager "platforms;android-37" "build-tools;37.0.0"
+          sdkmanager "platforms;android-37" "build-tools;37.0.0" >/dev/null
 
       - name: Use official Gradle distribution
         if: steps.check.outputs.exists == 'false'
         run: |
           sed -i 's#mirrors.cloud.tencent.com/gradle/#services.gradle.org/distributions/#' gradle/wrapper/gradle-wrapper.properties
+          chmod +x ./gradlew
 
       - name: Run unit tests
         if: steps.check.outputs.exists == 'false'
