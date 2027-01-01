@@ -48,10 +48,6 @@ jobs:
           distribution: temurin
           java-version: 17
 
-      - name: Set up Android SDK
-        if: steps.check.outputs.exists == 'false'
-        uses: android-actions/setup-android@v3
-
       - name: Install Android SDK packages
         if: steps.check.outputs.exists == 'false'
         run: |
