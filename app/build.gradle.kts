@@ -1,3 +1,4 @@
+import java.util.Base64
 import java.util.Properties
 
 plugins {
@@ -11,13 +12,22 @@ val localProperties = Properties().apply {
     }
 }
 
-val certificateStoreFile = localProperties.getProperty("CERTIFICATE_STORE_FILE")
-    ?.trim()
-    ?.takeIf { it.isNotEmpty() }
-    ?.let { rootProject.file(it) }
-val certificateStorePassword = localProperties.getProperty("CERTIFICATE_STORE_PASSWORD")
-val certificateKeyAlias = localProperties.getProperty("CERTIFICATE_KEY_ALIAS")
-val certificateKeyPassword = localProperties.getProperty("CERTIFICATE_KEY_PASSWORD")
+// 优先读取环境变量（用于 CI/GitHub Actions），其次读取 local.properties。
+fun signingValue(name: String): String? =
+    System.getenv(name)?.trim()?.takeIf { it.isNotEmpty() }
+        ?: localProperties.getProperty(name)?.trim()?.takeIf { it.isNotEmpty() }
+
+// CI 环境支持直接以 Base64 形式存放 keystore，构建时解码到 build 目录（不会提交到仓库）。
+val certificateStoreBase64 = signingValue("CERTIFICATE_STORE_BASE64")
+val certificateStoreFile = certificateStoreBase64?.let { encoded ->
+    val outFile = rootProject.layout.buildDirectory.file("signing/release.keystore").get().asFile
+    outFile.parentFile.mkdirs()
+    outFile.writeBytes(Base64.getDecoder().decode(encoded))
+    outFile
+} ?: signingValue("CERTIFICATE_STORE_FILE")?.let { rootProject.file(it) }
+val certificateStorePassword = signingValue("CERTIFICATE_STORE_PASSWORD")
+val certificateKeyAlias = signingValue("CERTIFICATE_KEY_ALIAS")
+val certificateKeyPassword = signingValue("CERTIFICATE_KEY_PASSWORD")
 val hasCertificate = certificateStoreFile?.exists() == true &&
     !certificateStorePassword.isNullOrBlank() &&
     !certificateKeyAlias.isNullOrBlank() &&
@@ -33,8 +43,8 @@ android {
         applicationId = "com.ron.reelaudio"
         minSdk = 28
         targetSdk = 37
-        versionCode = 1
-        versionName = "1.0"
+        versionCode = 1000000
+        versionName = "1.0.0"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }

@@ -1,0 +1,108 @@
+name: Release
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: release
+  cancel-in-progress: false
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Read versionName
+        id: version
+        run: |
+          VERSION=$(sed -nE 's/^[[:space:]]*versionName[[:space:]]*=[[:space:]]*"([^"]+)".*/\1/p' app/build.gradle.kts | head -n1)
+          if [ -z "$VERSION" ]; then
+            echo "Failed to read versionName from app/build.gradle.kts"
+            exit 1
+          fi
+          echo "version=$VERSION" >> "$GITHUB_OUTPUT"
+          echo "Detected versionName: $VERSION"
+
+      - name: Check whether release already exists
+        id: check
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          VERSION="${{ steps.version.outputs.version }}"
+          if gh release view "v$VERSION" >/dev/null 2>&1; then
+            echo "Release v$VERSION already exists, skipping."
+            echo "exists=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "exists=false" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Set up JDK 17
+        if: steps.check.outputs.exists == 'false'
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 17
+
+      - name: Set up Android SDK
+        if: steps.check.outputs.exists == 'false'
+        uses: android-actions/setup-android@v3
+
+      - name: Install Android SDK packages
+        if: steps.check.outputs.exists == 'false'
+        run: |
+          yes | sdkmanager --licenses >/dev/null || true
+          sdkmanager "platforms;android-37" "build-tools;37.0.0"
+
+      - name: Use official Gradle distribution
+        if: steps.check.outputs.exists == 'false'
+        run: |
+          sed -i 's#mirrors.cloud.tencent.com/gradle/#services.gradle.org/distributions/#' gradle/wrapper/gradle-wrapper.properties
+
+      - name: Run unit tests
+        if: steps.check.outputs.exists == 'false'
+        run: ./gradlew testDebugUnitTest --no-daemon
+
+      - name: Build release APK
+        if: steps.check.outputs.exists == 'false'
+        env:
+          CERTIFICATE_STORE_BASE64: ${{ secrets.CERTIFICATE_STORE_BASE64 }}
+          CERTIFICATE_STORE_PASSWORD: ${{ secrets.CERTIFICATE_STORE_PASSWORD }}
+          CERTIFICATE_KEY_ALIAS: ${{ secrets.CERTIFICATE_KEY_ALIAS }}
+          CERTIFICATE_KEY_PASSWORD: ${{ secrets.CERTIFICATE_KEY_PASSWORD }}
+        run: |
+          if [ -z "$CERTIFICATE_STORE_BASE64" ]; then
+            echo "Missing repository secret: CERTIFICATE_STORE_BASE64" >&2
+            exit 1
+          fi
+          ./gradlew assembleRelease --no-daemon
+
+      - name: Package release archive
+        if: steps.check.outputs.exists == 'false'
+        run: |
+          VERSION="${{ steps.version.outputs.version }}"
+          APK="app/build/outputs/apk/release/app-release.apk"
+          if [ ! -f "$APK" ]; then
+            echo "Signed release APK not found: $APK" >&2
+            ls -R app/build/outputs/apk/release || true
+            exit 1
+          fi
+          mkdir -p dist
+          cp "$APK" "dist/reel-audio-$VERSION.apk"
+          (cd dist && zip -j "reel-audio-$VERSION.zip" "reel-audio-$VERSION.apk")
+          ls -l dist
+
+      - name: Create GitHub release
+        if: steps.check.outputs.exists == 'false'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          VERSION="${{ steps.version.outputs.version }}"
+          gh release create "v$VERSION" "dist/reel-audio-$VERSION.zip" \
+            --title "Reel Audio v$VERSION" \
+            --target "${{ github.sha }}" \
+            --notes "Reel Audio v$VERSION"
